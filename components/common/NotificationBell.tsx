@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Bell, Check, Radio } from 'lucide-react';
 import { INotification } from '@/types';
+import { authFetch } from '@/lib/authFetch';
 
 export default function NotificationBell() {
   const [notifications, setNotifications] = useState<INotification[]>([]);
@@ -11,7 +12,7 @@ export default function NotificationBell() {
 
   const fetchNotifications = async () => {
     try {
-      const res = await fetch('/api/notifications');
+      const res = await authFetch('/api/notifications');
       const data = await res.json();
       if (data.success) {
         setNotifications(data.notifications || []);
@@ -30,7 +31,7 @@ export default function NotificationBell() {
 
   const markAsRead = async (id: string) => {
     try {
-      await fetch(`/api/notifications/${id}`, { method: 'PATCH' });
+      await authFetch(`/api/notifications/${id}`, { method: 'PATCH' });
       setNotifications((prev) =>
         prev.map((n) => (n._id === id ? { ...n, read: true } : n))
       );

@@ -69,15 +69,54 @@ function loadFileStore(): FileDBStore {
   };
 }
 
+let lastLoadedMtime = 0;
 let memStore: FileDBStore = loadFileStore();
+
+export function getStore(): FileDBStore {
+  try {
+    if (fs.existsSync(DB_FILE_PATH)) {
+      const stat = fs.statSync(DB_FILE_PATH);
+      if (stat.mtimeMs > lastLoadedMtime) {
+        const data = fs.readFileSync(DB_FILE_PATH, 'utf-8');
+        memStore = JSON.parse(data);
+        lastLoadedMtime = stat.mtimeMs;
+      }
+    }
+  } catch (err) {
+    // fallback to in-memory
+  }
+  return memStore;
+}
+
+export function reloadStore(): FileDBStore {
+  memStore = loadFileStore();
+  try {
+    if (fs.existsSync(DB_FILE_PATH)) {
+      lastLoadedMtime = fs.statSync(DB_FILE_PATH).mtimeMs;
+    }
+  } catch {}
+  return memStore;
+}
 
 function persistStore() {
   try {
     fs.writeFileSync(DB_FILE_PATH, JSON.stringify(memStore, null, 2), 'utf-8');
+    if (fs.existsSync(DB_FILE_PATH)) {
+      lastLoadedMtime = fs.statSync(DB_FILE_PATH).mtimeMs;
+    }
   } catch (err) {
     console.error('Error persisting store:', err);
   }
 }
+
+const store = {
+  get users() { return getStore().users; },
+  get volunteerProfiles() { return getStore().volunteerProfiles; },
+  get assistanceRequests() { return getStore().assistanceRequests; },
+  get assignments() { return getStore().assignments; },
+  get kycReviews() { return getStore().kycReviews; },
+  get notifications() { return getStore().notifications; },
+};
 
 export async function connectDB() {
   if (cached.conn) {
@@ -138,7 +177,7 @@ export const db = {
       if (isMongoose) {
         return UserModel.find(query).lean();
       }
-      return memStore.users.filter((u) => matchesQuery(u, query));
+      return store.users.filter((u) => matchesQuery(u, query));
     },
 
     async findOne(query: any) {
@@ -146,7 +185,7 @@ export const db = {
       if (isMongoose) {
         return UserModel.findOne(query).lean();
       }
-      return memStore.users.find((u) => matchesQuery(u, query)) || null;
+      return store.users.find((u) => matchesQuery(u, query)) || null;
     },
 
     async findById(id: string) {
@@ -154,7 +193,7 @@ export const db = {
       if (isMongoose) {
         return UserModel.findById(id).lean();
       }
-      return memStore.users.find((u) => u._id === id || u.id === id) || null;
+      return store.users.find((u) => u._id === id || u.id === id) || null;
     },
 
     async create(doc: any) {
@@ -168,7 +207,7 @@ export const db = {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      memStore.users.push(record);
+      store.users.push(record);
       persistStore();
       return record;
     },
@@ -178,15 +217,15 @@ export const db = {
       if (isMongoose) {
         return UserModel.findByIdAndUpdate(id, { $set: updates }, { new: true }).lean();
       }
-      const idx = memStore.users.findIndex((u) => u._id === id || u.id === id);
+      const idx = store.users.findIndex((u) => u._id === id || u.id === id);
       if (idx !== -1) {
-        memStore.users[idx] = {
-          ...memStore.users[idx],
+        store.users[idx] = {
+          ...store.users[idx],
           ...updates,
           updatedAt: new Date().toISOString(),
         };
         persistStore();
-        return memStore.users[idx];
+        return store.users[idx];
       }
       return null;
     },
@@ -196,7 +235,7 @@ export const db = {
       if (isMongoose) {
         return UserModel.countDocuments(query);
       }
-      return memStore.users.filter((u) => matchesQuery(u, query)).length;
+      return store.users.filter((u) => matchesQuery(u, query)).length;
     },
   },
 
@@ -207,7 +246,7 @@ export const db = {
       if (isMongoose) {
         return VolunteerProfileModel.find(query).populate('userId').lean();
       }
-      const results = memStore.volunteerProfiles.filter((vp) => matchesQuery(vp, query));
+      const results = store.volunteerProfiles.filter((vp) => matchesQuery(vp, query));
       return results.map((vp) => populateUser(vp));
     },
 
@@ -216,7 +255,7 @@ export const db = {
       if (isMongoose) {
         return VolunteerProfileModel.findOne(query).populate('userId').lean();
       }
-      const vp = memStore.volunteerProfiles.find((v) => matchesQuery(v, query));
+      const vp = store.volunteerProfiles.find((v) => matchesQuery(v, query));
       return vp ? populateUser(vp) : null;
     },
 
@@ -225,9 +264,9 @@ export const db = {
       if (isMongoose) {
         return VolunteerProfileModel.findOne({ userId }).populate('userId').lean();
       }
-      const vp = memStore.volunteerProfiles.find((v) => {
+      const vp = store.volunteerProfiles.find((v) => {
         const uid = typeof v.userId === 'object' ? v.userId._id : v.userId;
-        return uid === userId;
+        return uid?.toString() === userId?.toString();
       });
       return vp ? populateUser(vp) : null;
     },
@@ -237,7 +276,7 @@ export const db = {
       if (isMongoose) {
         return VolunteerProfileModel.findById(id).populate('userId').lean();
       }
-      const vp = memStore.volunteerProfiles.find((v) => v._id === id || v.id === id);
+      const vp = store.volunteerProfiles.find((v) => v._id?.toString() === id?.toString() || v.id?.toString() === id?.toString());
       return vp ? populateUser(vp) : null;
     },
 
@@ -254,7 +293,7 @@ export const db = {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      memStore.volunteerProfiles.push(record);
+      store.volunteerProfiles.push(record);
       persistStore();
       return record;
     },
@@ -264,18 +303,18 @@ export const db = {
       if (isMongoose) {
         return VolunteerProfileModel.findOneAndUpdate({ userId }, { $set: updates }, { new: true }).lean();
       }
-      const idx = memStore.volunteerProfiles.findIndex((v) => {
+      const idx = store.volunteerProfiles.findIndex((v) => {
         const uid = typeof v.userId === 'object' ? v.userId._id : v.userId;
         return uid === userId;
       });
       if (idx !== -1) {
-        memStore.volunteerProfiles[idx] = {
-          ...memStore.volunteerProfiles[idx],
+        store.volunteerProfiles[idx] = {
+          ...store.volunteerProfiles[idx],
           ...updates,
           updatedAt: new Date().toISOString(),
         };
         persistStore();
-        return populateUser(memStore.volunteerProfiles[idx]);
+        return populateUser(store.volunteerProfiles[idx]);
       }
       return null;
     },
@@ -285,15 +324,15 @@ export const db = {
       if (isMongoose) {
         return VolunteerProfileModel.findByIdAndUpdate(id, { $set: updates }, { new: true }).lean();
       }
-      const idx = memStore.volunteerProfiles.findIndex((v) => v._id === id || v.id === id);
+      const idx = store.volunteerProfiles.findIndex((v) => v._id === id || v.id === id);
       if (idx !== -1) {
-        memStore.volunteerProfiles[idx] = {
-          ...memStore.volunteerProfiles[idx],
+        store.volunteerProfiles[idx] = {
+          ...store.volunteerProfiles[idx],
           ...updates,
           updatedAt: new Date().toISOString(),
         };
         persistStore();
-        return populateUser(memStore.volunteerProfiles[idx]);
+        return populateUser(store.volunteerProfiles[idx]);
       }
       return null;
     },
@@ -303,7 +342,7 @@ export const db = {
       if (isMongoose) {
         return VolunteerProfileModel.countDocuments(query);
       }
-      return memStore.volunteerProfiles.filter((v) => matchesQuery(v, query)).length;
+      return store.volunteerProfiles.filter((v) => matchesQuery(v, query)).length;
     },
   },
 
@@ -318,7 +357,7 @@ export const db = {
           .sort({ createdAt: -1 })
           .lean();
       }
-      return memStore.assistanceRequests
+      return store.assistanceRequests
         .filter((r) => matchesQuery(r, query))
         .map((r) => populateRequest(r))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -332,7 +371,7 @@ export const db = {
           .populate('assignedVolunteerId', 'name email phone')
           .lean();
       }
-      const req = memStore.assistanceRequests.find((r) => r._id === id || r.id === id);
+      const req = store.assistanceRequests.find((r) => r._id === id || r.id === id);
       return req ? populateRequest(req) : null;
     },
 
@@ -352,7 +391,7 @@ export const db = {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      memStore.assistanceRequests.unshift(record);
+      store.assistanceRequests.unshift(record);
       persistStore();
       return record;
     },
@@ -365,15 +404,15 @@ export const db = {
           .populate('assignedVolunteerId', 'name email phone')
           .lean();
       }
-      const idx = memStore.assistanceRequests.findIndex((r) => r._id === id || r.id === id);
+      const idx = store.assistanceRequests.findIndex((r) => r._id === id || r.id === id);
       if (idx !== -1) {
-        memStore.assistanceRequests[idx] = {
-          ...memStore.assistanceRequests[idx],
+        store.assistanceRequests[idx] = {
+          ...store.assistanceRequests[idx],
           ...updates,
           updatedAt: new Date().toISOString(),
         };
         persistStore();
-        return populateRequest(memStore.assistanceRequests[idx]);
+        return populateRequest(store.assistanceRequests[idx]);
       }
       return null;
     },
@@ -383,7 +422,7 @@ export const db = {
       if (isMongoose) {
         return AssistanceRequestModel.countDocuments(query);
       }
-      return memStore.assistanceRequests.filter((r) => matchesQuery(r, query)).length;
+      return store.assistanceRequests.filter((r) => matchesQuery(r, query)).length;
     },
   },
 
@@ -399,7 +438,7 @@ export const db = {
           .sort({ assignedAt: -1 })
           .lean();
       }
-      return memStore.assignments
+      return store.assignments
         .filter((a) => matchesQuery(a, query))
         .map((a) => populateAssignment(a))
         .sort((a, b) => new Date(b.assignedAt).getTime() - new Date(a.assignedAt).getTime());
@@ -414,7 +453,7 @@ export const db = {
           .populate('requesterId', 'name email phone')
           .lean();
       }
-      const a = memStore.assignments.find((item) => matchesQuery(item, query));
+      const a = store.assignments.find((item) => matchesQuery(item, query));
       return a ? populateAssignment(a) : null;
     },
 
@@ -427,7 +466,7 @@ export const db = {
           .populate('requesterId', 'name email phone')
           .lean();
       }
-      const a = memStore.assignments.find((item) => item._id === id || item.id === id);
+      const a = store.assignments.find((item) => item._id === id || item.id === id);
       return a ? populateAssignment(a) : null;
     },
 
@@ -443,7 +482,7 @@ export const db = {
         assignedAt: new Date().toISOString(),
         acceptedAt: doc.acceptedAt || new Date().toISOString(),
       };
-      memStore.assignments.unshift(record);
+      store.assignments.unshift(record);
       persistStore();
       return record;
     },
@@ -453,14 +492,14 @@ export const db = {
       if (isMongoose) {
         return AssignmentModel.findByIdAndUpdate(id, { $set: updates }, { new: true }).lean();
       }
-      const idx = memStore.assignments.findIndex((a) => a._id === id || a.id === id);
+      const idx = store.assignments.findIndex((a) => a._id === id || a.id === id);
       if (idx !== -1) {
-        memStore.assignments[idx] = {
-          ...memStore.assignments[idx],
+        store.assignments[idx] = {
+          ...store.assignments[idx],
           ...updates,
         };
         persistStore();
-        return populateAssignment(memStore.assignments[idx]);
+        return populateAssignment(store.assignments[idx]);
       }
       return null;
     },
@@ -470,7 +509,7 @@ export const db = {
       if (isMongoose) {
         return AssignmentModel.countDocuments(query);
       }
-      return memStore.assignments.filter((a) => matchesQuery(a, query)).length;
+      return store.assignments.filter((a) => matchesQuery(a, query)).length;
     },
   },
 
@@ -485,11 +524,11 @@ export const db = {
           .sort({ reviewedAt: -1 })
           .lean();
       }
-      return memStore.kycReviews
+      return store.kycReviews
         .filter((r) => matchesQuery(r, query))
         .map((r) => {
-          const v = memStore.users.find((u) => u._id === r.volunteerId);
-          const c = memStore.users.find((u) => u._id === r.coordinatorId);
+          const v = store.users.find((u) => u._id === r.volunteerId);
+          const c = store.users.find((u) => u._id === r.coordinatorId);
           return {
             ...r,
             volunteerId: v ? { _id: v._id, name: v.name, email: v.email, phone: v.phone } : r.volunteerId,
@@ -508,7 +547,7 @@ export const db = {
         _id: doc._id || crypto.randomUUID(),
         reviewedAt: new Date().toISOString(),
       };
-      memStore.kycReviews.unshift(record);
+      store.kycReviews.unshift(record);
       persistStore();
       return record;
     },
@@ -521,7 +560,7 @@ export const db = {
       if (isMongoose) {
         return NotificationModel.find(query).sort({ createdAt: -1 }).lean();
       }
-      return memStore.notifications
+      return store.notifications
         .filter((n) => matchesQuery(n, query))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     },
@@ -537,7 +576,7 @@ export const db = {
         read: false,
         createdAt: new Date().toISOString(),
       };
-      memStore.notifications.unshift(record);
+      store.notifications.unshift(record);
       persistStore();
       return record;
     },
@@ -547,7 +586,7 @@ export const db = {
       if (isMongoose) {
         return NotificationModel.findByIdAndUpdate(id, { $set: { read: true } }).lean();
       }
-      const notif = memStore.notifications.find((n) => n._id === id);
+      const notif = store.notifications.find((n) => n._id === id);
       if (notif) {
         notif.read = true;
         persistStore();
@@ -612,10 +651,34 @@ function matchesQuery(doc: any, query: any): boolean {
       continue;
     }
 
-    // Handle ObjectId vs String comparisons
-    const docVal = doc[key]?.toString();
+    // Value extraction for scalar / object comparisons
+    const docVal = doc[key];
     const queryVal = val?.toString();
-    if (docVal !== queryVal) {
+
+    // Handle email comparisons (case-insensitive and trimmed)
+    if (key === 'email') {
+      if (docVal?.toString().toLowerCase().trim() !== queryVal?.toLowerCase().trim()) {
+        return false;
+      }
+      continue;
+    }
+
+    if (key === '_id' || key === 'id' || key === 'userId' || key === 'requestId' || key === 'assignedVolunteerId') {
+      const docId = (docVal && typeof docVal === 'object' && '_id' in docVal ? docVal._id : docVal)?.toString();
+      if (docId !== queryVal) {
+        return false;
+      }
+      continue;
+    }
+
+    if (docVal && typeof docVal === 'object' && '_id' in docVal) {
+      if (docVal._id?.toString() !== queryVal) {
+        return false;
+      }
+      continue;
+    }
+
+    if (docVal?.toString() !== queryVal) {
       return false;
     }
   }
@@ -625,7 +688,7 @@ function matchesQuery(doc: any, query: any): boolean {
 
 function populateUser(vp: any) {
   const uid = typeof vp.userId === 'object' ? vp.userId._id : vp.userId;
-  const user = memStore.users.find((u) => u._id === uid);
+  const user = store.users.find((u) => u._id === uid);
   return {
     ...vp,
     userId: user ? { _id: user._id, name: user.name, email: user.email, phone: user.phone, address: user.address } : vp.userId,
@@ -634,12 +697,12 @@ function populateUser(vp: any) {
 
 function populateRequest(req: any) {
   const rId = typeof req.requesterId === 'object' ? req.requesterId._id : req.requesterId;
-  const requester = memStore.users.find((u) => u._id === rId);
+  const requester = store.users.find((u) => u._id === rId);
 
   let volunteer = null;
   if (req.assignedVolunteerId) {
     const vId = typeof req.assignedVolunteerId === 'object' ? req.assignedVolunteerId._id : req.assignedVolunteerId;
-    volunteer = memStore.users.find((u) => u._id === vId);
+    volunteer = store.users.find((u) => u._id === vId);
   }
 
   return {
@@ -654,9 +717,9 @@ function populateRequest(req: any) {
 }
 
 function populateAssignment(a: any) {
-  const req = memStore.assistanceRequests.find((r) => r._id === (typeof a.requestId === 'object' ? a.requestId._id : a.requestId));
-  const vol = memStore.users.find((u) => u._id === (typeof a.volunteerId === 'object' ? a.volunteerId._id : a.volunteerId));
-  const rqu = memStore.users.find((u) => u._id === (typeof a.requesterId === 'object' ? a.requesterId._id : a.requesterId));
+  const req = store.assistanceRequests.find((r) => r._id === (typeof a.requestId === 'object' ? a.requestId._id : a.requestId));
+  const vol = store.users.find((u) => u._id === (typeof a.volunteerId === 'object' ? a.volunteerId._id : a.volunteerId));
+  const rqu = store.users.find((u) => u._id === (typeof a.requesterId === 'object' ? a.requesterId._id : a.requesterId));
 
   return {
     ...a,

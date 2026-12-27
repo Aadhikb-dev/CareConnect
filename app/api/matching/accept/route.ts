@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
-  const auth = requireAuth(req, ['volunteer', 'coordinator']);
+  const auth = requireAuth(req);
   if ('errorResponse' in auth) return auth.errorResponse;
 
   try {
@@ -15,15 +15,25 @@ export async function POST(req: NextRequest) {
     const volunteerId = auth.user.id;
 
     // Check volunteer KYC status
-    const profile = await db.volunteerProfiles.findByUserId(volunteerId);
+    let profile = await db.volunteerProfiles.findByUserId(volunteerId);
     if (!profile) {
-      return NextResponse.json({ success: false, error: 'Volunteer profile not found' }, { status: 404 });
+      const dbUser = await db.users.findById(volunteerId);
+      if (dbUser) {
+        profile = await db.volunteerProfiles.findByUserId(dbUser._id.toString());
+      }
+    }
+
+    if (!profile) {
+      return NextResponse.json({
+        success: false,
+        error: `Only verified volunteers can accept assistance requests. You are currently signed in as a ${auth.user.role} (${auth.user.name || auth.user.email}). Please switch or sign in to your approved volunteer account.`,
+      }, { status: 403 });
     }
 
     if (profile.kycStatus !== 'APPROVED') {
       return NextResponse.json({
         success: false,
-        error: `Only APPROVED volunteers can accept assistance requests. Your current status is ${profile.kycStatus}.`,
+        error: `Only APPROVED volunteers can accept assistance requests. Your current KYC status is ${profile.kycStatus}. Please wait for a coordinator to approve your verification.`,
       }, { status: 403 });
     }
 
@@ -32,7 +42,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Assistance request not found' }, { status: 404 });
     }
 
-    if (request.assignedVolunteerId && request.assignedVolunteerId._id !== volunteerId) {
+    const requesterId = typeof request.requesterId === 'object' ? request.requesterId._id?.toString() : request.requesterId?.toString();
+    if (requesterId && requesterId === volunteerId) {
+      return NextResponse.json({
+        success: false,
+        error: 'You cannot accept your own assistance request.',
+      }, { status: 400 });
+    }
+
+    const assignedId = typeof request.assignedVolunteerId === 'object'
+      ? request.assignedVolunteerId?._id?.toString()
+      : request.assignedVolunteerId?.toString();
+
+    if (assignedId && assignedId !== volunteerId) {
       return NextResponse.json({
         success: false,
         error: 'This request has already been assigned to another volunteer.',
@@ -51,8 +73,6 @@ export async function POST(req: NextRequest) {
       status: 'ACTIVE',
       assignedVolunteerId: volunteerId,
     });
-
-    const requesterId = typeof request.requesterId === 'object' ? request.requesterId._id : request.requesterId;
 
     // Check or create Assignment record
     let assignment = await db.assignments.findOne({ requestId });

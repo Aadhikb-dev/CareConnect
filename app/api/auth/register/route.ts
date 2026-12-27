@@ -8,32 +8,60 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { name, email, phone, password, role, address, latitude, longitude, capabilities, availability } = body;
 
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+    const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+    const cleanPassword = typeof password === 'string' ? password : '';
+    const cleanRole = typeof role === 'string' ? role.trim() : '';
+
     // Validation
-    if (!name || !email || !phone || !password || !role) {
+    if (!cleanName || !cleanEmail || !cleanPhone || !cleanPassword || !cleanRole) {
       return NextResponse.json(
         { success: false, error: 'Name, email, phone, password, and role are required.' },
         { status: 400 }
       );
     }
 
-    const validRoles: UserRole[] = ['requester', 'volunteer', 'coordinator'];
-    if (!validRoles.includes(role)) {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
       return NextResponse.json(
-        { success: false, error: 'Invalid user role selected.' },
+        { success: false, error: 'Please enter a valid email address.' },
+        { status: 400 }
+      );
+    }
+
+    if (cleanPassword.length < 6) {
+      return NextResponse.json(
+        { success: false, error: 'Password must be at least 6 characters long.' },
+        { status: 400 }
+      );
+    }
+
+    if (cleanRole === 'coordinator') {
+      return NextResponse.json(
+        { success: false, error: 'Coordinator accounts cannot be self-registered. Please contact system administration.' },
+        { status: 403 }
+      );
+    }
+
+    const validRoles: UserRole[] = ['requester', 'volunteer'];
+    if (!validRoles.includes(cleanRole as UserRole)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid user role selected. Must be requester or volunteer.' },
         { status: 400 }
       );
     }
 
     // Check duplicate email
-    const existing = await db.users.findOne({ email: email.toLowerCase().trim() });
+    const existing = await db.users.findOne({ email: cleanEmail });
     if (existing) {
       return NextResponse.json(
-        { success: false, error: 'An account with this email address already exists.' },
+        { success: false, error: 'An account with this email address already exists. Please sign in instead.' },
         { status: 409 }
       );
     }
 
-    const passwordHash = await hashPassword(password);
+    const passwordHash = await hashPassword(cleanPassword);
     const coords: [number, number] = [
       typeof longitude === 'number' ? longitude : 77.5946,
       typeof latitude === 'number' ? latitude : 12.9716,
@@ -57,14 +85,22 @@ export async function POST(req: NextRequest) {
     // If role is volunteer, create their initial VolunteerProfile
     if (role === 'volunteer') {
       kycStatus = 'PENDING_KYC';
+      const allDefaultCategories: any[] = [
+        'Grocery Pickup',
+        'Medicine Pickup',
+        'Hospital/Medical Assistance',
+        'Transport Assistance',
+        'Home Visit',
+        'Companionship',
+        'Other',
+      ];
+      const allDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      const defaultSlots = ['Morning (8 AM - 12 PM)', 'Afternoon (12 PM - 4 PM)', 'Evening (4 PM - 8 PM)'];
+
       await db.volunteerProfiles.create({
         userId: newUser._id,
-        capabilities: Array.isArray(capabilities) && capabilities.length > 0 ? capabilities : ['Grocery Pickup', 'Medicine Pickup'],
-        availability: Array.isArray(availability) && availability.length > 0 ? availability : [
-          { day: 'Monday', slots: ['Morning (8 AM - 12 PM)', 'Afternoon (12 PM - 4 PM)'] },
-          { day: 'Wednesday', slots: ['Morning (8 AM - 12 PM)', 'Evening (4 PM - 8 PM)'] },
-          { day: 'Saturday', slots: ['Morning (8 AM - 12 PM)', 'Afternoon (12 PM - 4 PM)', 'Evening (4 PM - 8 PM)'] },
-        ],
+        capabilities: Array.isArray(capabilities) && capabilities.length > 0 ? capabilities : allDefaultCategories,
+        availability: Array.isArray(availability) && availability.length > 0 ? availability : allDays.map((d) => ({ day: d, slots: defaultSlots })),
         location: {
           type: 'Point',
           coordinates: coords,

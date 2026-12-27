@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import KycBadge from '@/components/common/KycBadge';
 import StatusBadge from '@/components/common/StatusBadge';
+import { calculateHaversineDistance, pointToCoords } from '@/lib/geo';
 import {
   ShieldCheck,
   Clock,
@@ -21,16 +23,27 @@ import {
   FileText,
   Sliders,
   Sparkles,
+  KeyRound,
 } from 'lucide-react';
 import { IAssistanceRequest, IVolunteerProfile, RequestCategory } from '@/types';
+import PinInput from '@/components/common/PinInput';
+import { authFetch } from '@/lib/authFetch';
 
 export default function VolunteerDashboard() {
-  const { user, refreshUser } = useAuth();
+  const { user, loading: authLoading, refreshUser, switchAccount } = useAuth();
+  const router = useRouter();
 
   const [profile, setProfile] = useState<IVolunteerProfile | null>(null);
   const [allRequests, setAllRequests] = useState<IAssistanceRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+
+  // Route protection
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.push('/login');
+    }
+  }, [user, authLoading, router]);
 
   // KYC Upload Modal State
   const [isKycModalOpen, setIsKycModalOpen] = useState(false);
@@ -43,6 +56,13 @@ export default function VolunteerDashboard() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [selectedCapabilities, setSelectedCapabilities] = useState<RequestCategory[]>([]);
   const [settingsLoading, setSettingsLoading] = useState(false);
+
+  // 4-Digit Safety PIN Completion Modal State
+  const [pinModalTask, setPinModalTask] = useState<IAssistanceRequest | null>(null);
+  const [volunteerPinInput, setVolunteerPinInput] = useState('');
+  const [pinSubmitLoading, setPinSubmitLoading] = useState(false);
+  const [pinError, setPinError] = useState('');
+  const [pinSuccess, setPinSuccess] = useState('');
 
   const allCategories: RequestCategory[] = [
     'Grocery Pickup',
@@ -57,15 +77,18 @@ export default function VolunteerDashboard() {
   const fetchData = async () => {
     try {
       // 1. Fetch current profile
-      const profRes = await fetch('/api/auth/me');
+      const profRes = await authFetch('/api/auth/me');
       const profData = await profRes.json();
       if (profData.success && profData.user?.volunteerProfile) {
         setProfile(profData.user.volunteerProfile);
         setSelectedCapabilities(profData.user.volunteerProfile.capabilities || []);
+      } else {
+        setProfile(null);
+        setSelectedCapabilities([]);
       }
 
       // 2. Fetch requests
-      const reqRes = await fetch('/api/requests');
+      const reqRes = await authFetch('/api/requests');
       const reqData = await reqRes.json();
       if (reqData.success) {
         setAllRequests(reqData.requests || []);
@@ -81,18 +104,31 @@ export default function VolunteerDashboard() {
     fetchData();
     const interval = setInterval(fetchData, 8000);
     return () => clearInterval(interval);
-  }, []);
+  }, [user?.id]);
 
+  const isVolunteerRole = user?.role === 'volunteer';
   const kycStatus = profile?.kycStatus || user?.kycStatus || 'PENDING_KYC';
-  const isApproved = kycStatus === 'APPROVED';
+  const isApproved = isVolunteerRole && kycStatus === 'APPROVED';
+
+  // Calculate real distance
+  const getRequestDistance = (req: IAssistanceRequest) => {
+    if (profile?.location?.coordinates && req.location?.coordinates) {
+      const volCoords = pointToCoords(profile.location);
+      const reqCoords = pointToCoords(req.location);
+      const dist = calculateHaversineDistance(volCoords, reqCoords);
+      return `~${dist} km away`;
+    }
+    return `Within ${req.currentSearchRadius || 2} km`;
+  };
 
   // Filter requests
-  // Available: status = MATCHING or PENDING, user has not declined, and either assigned to none or notified
+  // Available: status = MATCHING or PENDING, user has not declined, supports category, and not assigned
   const availableRequests = isApproved
     ? allRequests.filter(
         (r) =>
           (r.status === 'MATCHING' || r.status === 'PENDING') &&
           !r.assignedVolunteerId &&
+          (!profile?.capabilities || profile.capabilities.length === 0 || profile.capabilities.includes(r.category)) &&
           !(r.declinedVolunteers || []).map(String).includes(user?.id || '')
       )
     : [];
@@ -113,9 +149,13 @@ export default function VolunteerDashboard() {
 
   // ACCEPT REQUEST HANDLER
   const handleAccept = async (requestId: string) => {
+    if (user && user.role === 'requester') {
+      alert(`You are currently signed in as a Requester (${user.name}). Only verified volunteers can accept assistance requests. Please switch or log in with your volunteer account.`);
+      return;
+    }
     setActionLoading(requestId);
     try {
-      const res = await fetch('/api/matching/accept', {
+      const res = await authFetch('/api/matching/accept', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ requestId }),
@@ -138,7 +178,7 @@ export default function VolunteerDashboard() {
   const handleDecline = async (requestId: string) => {
     setActionLoading(requestId);
     try {
-      const res = await fetch('/api/matching/decline', {
+      const res = await authFetch('/api/matching/decline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ requestId }),
@@ -156,24 +196,47 @@ export default function VolunteerDashboard() {
     }
   };
 
-  // MARK TASK COMPLETED
-  const handleMarkComplete = async (requestId: string) => {
-    setActionLoading(requestId);
+  // Open PIN verification modal
+  const openPinModal = (task: IAssistanceRequest) => {
+    setPinModalTask(task);
+    setVolunteerPinInput('');
+    setPinError('');
+    setPinSuccess('');
+  };
+
+  // Submit PIN to verify and close task
+  const handleVolunteerVerifyPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinModalTask) return;
+
+    setPinError('');
+    setPinSuccess('');
+    setPinSubmitLoading(true);
+
     try {
-      const res = await fetch(`/api/tasks/${requestId}/complete`, {
+      const res = await authFetch(`/api/tasks/${pinModalTask._id}/confirm`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmationCode: volunteerPinInput.trim() }),
       });
+
       const data = await res.json();
+      setPinSubmitLoading(false);
+
       if (data.success) {
-        alert('Task marked as completed! Requester has been notified to provide their confirmation code.');
-        fetchData();
+        setPinSuccess('PIN verified successfully! Mission completed.');
+        setTimeout(() => {
+          setPinModalTask(null);
+          setVolunteerPinInput('');
+          setPinSuccess('');
+          fetchData();
+        }, 1200);
       } else {
-        alert(data.error || 'Could not complete task.');
+        setPinError(data.error || 'Invalid PIN. Please ask requester for their 4-digit PIN.');
       }
     } catch (err: any) {
-      alert('Error: ' + err.message);
-    } finally {
-      setActionLoading(null);
+      setPinSubmitLoading(false);
+      setPinError(err.message || 'Error verifying PIN.');
     }
   };
 
@@ -193,7 +256,7 @@ export default function VolunteerDashboard() {
       formData.append('document', selectedFile);
       formData.append('documentType', docType);
 
-      const res = await fetch('/api/kyc/submit', {
+      const res = await authFetch('/api/kyc/submit', {
         method: 'POST',
         body: formData,
       });
@@ -221,7 +284,7 @@ export default function VolunteerDashboard() {
   const handleUpdateCapabilities = async () => {
     setSettingsLoading(true);
     try {
-      const res = await fetch('/api/volunteers/profile', {
+      const res = await authFetch('/api/volunteers/profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ capabilities: selectedCapabilities }),
@@ -241,6 +304,35 @@ export default function VolunteerDashboard() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Role Alert Banner if logged in as Requester */}
+      {user?.role === 'requester' && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <p className="text-xs font-bold">You are currently signed in as Requester ({user.name})</p>
+              <p className="text-xs text-amber-700">Only verified volunteers can accept assistance requests. Switch to your volunteer account or a verified demo volunteer to accept requests.</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => router.push('/requester')}
+              className="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-xl text-xs font-semibold shrink-0 transition"
+            >
+              Requester Portal
+            </button>
+            <button
+              onClick={async () => {
+                await switchAccount('rahul@careconnect.org');
+              }}
+              className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shrink-0 shadow-xs transition"
+            >
+              Switch to Rahul (Verified Vol)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Banner & Profile Overview */}
       <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-6">
         <div>
@@ -248,7 +340,13 @@ export default function VolunteerDashboard() {
             <span className="text-xs uppercase font-bold tracking-wider text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200">
               Volunteer Portal
             </span>
-            <KycBadge status={kycStatus} size="sm" />
+            {isVolunteerRole ? (
+              <KycBadge status={kycStatus} size="sm" />
+            ) : (
+              <span className="text-[10px] uppercase font-bold tracking-wider text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                Requester View
+              </span>
+            )}
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -389,7 +487,7 @@ export default function VolunteerDashboard() {
                 <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-slate-600">
                   <div className="flex items-center gap-1.5">
                     <MapPin className="w-4 h-4 text-teal-600" />
-                    <span className="font-semibold text-slate-800">~1.8 km distance</span>
+                    <span className="font-semibold text-slate-800">{getRequestDistance(req)}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Calendar className="w-4 h-4 text-slate-400" />
@@ -486,20 +584,14 @@ export default function VolunteerDashboard() {
                     </div>
                   </div>
 
-                  {isCompletionPending ? (
-                    <div className="p-3 bg-amber-50 text-amber-800 rounded-xl text-xs font-medium border border-amber-200 text-center">
-                      Waiting for requester to enter confirmation code ({t.confirmationCode}).
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => handleMarkComplete(t._id)}
-                      disabled={actionLoading === t._id}
-                      className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2"
-                    >
-                      <CheckCircle className="w-4 h-4" />
-                      Mark Task Completed
-                    </button>
-                  )}
+                  <button
+                    onClick={() => openPinModal(t)}
+                    disabled={actionLoading === t._id}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    Enter Requester's PIN & Complete
+                  </button>
                 </div>
               );
             })}
@@ -685,6 +777,82 @@ export default function VolunteerDashboard() {
                 {settingsLoading ? 'Saving...' : 'Save Capabilities'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4-DIGIT SAFETY PIN VERIFICATION MODAL FOR VOLUNTEER */}
+      {pinModalTask && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 space-y-6 shadow-2xl border border-slate-200">
+            <div className="text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center mx-auto">
+                <KeyRound className="w-6 h-6" />
+              </div>
+              <h3 className="text-xl font-bold text-slate-900">Enter Requester's Safety PIN</h3>
+              <p className="text-xs text-slate-500">
+                Ask the requester for their 4-digit Safety PIN to verify and complete the task.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 p-4 rounded-2xl text-xs space-y-2 border border-slate-200">
+              <div className="flex justify-between items-center">
+                <span className="font-semibold text-slate-600">Task:</span>
+                <span className="font-bold text-slate-900">{pinModalTask.category}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="font-semibold text-slate-600">Requester:</span>
+                <span className="font-medium text-slate-800">
+                  {typeof pinModalTask.requesterId === 'object'
+                    ? (pinModalTask.requesterId as any)?.name
+                    : 'Community Member'}
+                </span>
+              </div>
+            </div>
+
+            {pinError && (
+              <div className="p-3 bg-rose-50 text-rose-700 text-xs font-semibold rounded-xl border border-rose-200 text-center">
+                {pinError}
+              </div>
+            )}
+
+            {pinSuccess && (
+              <div className="p-3 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-200 flex items-center justify-center gap-1.5">
+                <Check className="w-4 h-4" />
+                {pinSuccess}
+              </div>
+            )}
+
+            <form onSubmit={handleVolunteerVerifyPin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-2 text-center">
+                  4-Digit Numeric PIN
+                </label>
+                <PinInput
+                  value={volunteerPinInput}
+                  onChange={setVolunteerPinInput}
+                  disabled={pinSubmitLoading}
+                  autoFocus
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPinModalTask(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-semibold text-xs hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={pinSubmitLoading || volunteerPinInput.length !== 4}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-1.5"
+                >
+                  {pinSubmitLoading ? 'Verifying PIN...' : 'Verify & Complete'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

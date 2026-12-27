@@ -5,7 +5,7 @@ import { generateConfirmationCode, runMatchingStep } from '@/lib/matching';
 import { RequestCategory } from '@/types';
 
 export async function POST(req: NextRequest) {
-  const auth = requireAuth(req, ['requester', 'coordinator']);
+  const auth = requireAuth(req, ['requester', 'volunteer', 'coordinator']);
   if ('errorResponse' in auth) return auth.errorResponse;
 
   try {

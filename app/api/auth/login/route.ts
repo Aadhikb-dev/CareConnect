@@ -4,16 +4,20 @@ import { comparePassword, signToken, setAuthCookie } from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password } = await req.json();
+    const body = await req.json();
+    const { email, password } = body;
 
-    if (!email || !password) {
+    const cleanEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+    const cleanPassword = typeof password === 'string' ? password : '';
+
+    if (!cleanEmail || !cleanPassword) {
       return NextResponse.json(
         { success: false, error: 'Email and password are required.' },
         { status: 400 }
       );
     }
 
-    const user = await db.users.findOne({ email: email.toLowerCase().trim() });
+    const user = await db.users.findOne({ email: cleanEmail });
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Invalid email or password.' },
@@ -21,7 +25,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isMatch = await comparePassword(password, user.passwordHash);
+    const isMatch = await comparePassword(cleanPassword, user.passwordHash);
     if (!isMatch) {
       return NextResponse.json(
         { success: false, error: 'Invalid email or password.' },

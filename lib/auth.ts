@@ -43,21 +43,21 @@ export function verifyToken(token: string): AuthSessionUser | null {
 }
 
 /**
- * Extracts session user from NextRequest (checks cookie or Authorization Bearer header)
+ * Extracts session user from NextRequest (checks Authorization Bearer header first, then cookie fallback)
  */
 export function getSessionUser(req: NextRequest): AuthSessionUser | null {
-  // Check cookie first
-  const cookie = req.cookies.get(AUTH_COOKIE_NAME);
-  if (cookie?.value) {
-    const user = verifyToken(cookie.value);
-    if (user) return user;
-  }
-
-  // Check Authorization header
+  // 1. Check explicit Authorization header first (most specific and current)
   const authHeader = req.headers.get('authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
     const user = verifyToken(token);
+    if (user) return user;
+  }
+
+  // 2. Check cookie fallback
+  const cookie = req.cookies.get(AUTH_COOKIE_NAME);
+  if (cookie?.value) {
+    const user = verifyToken(cookie.value);
     if (user) return user;
   }
 
@@ -98,11 +98,13 @@ export function requireAuth(
  * Sets auth cookie on response
  */
 export function setAuthCookie(response: NextResponse, token: string): void {
+  // Only set secure=true if explicitly using HTTPS, preventing browsers from dropping cookies on local HTTP (even in production builds)
+  const isHttps = process.env.NEXT_PUBLIC_BASE_URL?.startsWith('https://') || false;
   response.cookies.set({
     name: AUTH_COOKIE_NAME,
     value: token,
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: isHttps,
     sameSite: 'lax',
     maxAge: 7 * 24 * 60 * 60, // 7 days
     path: '/',

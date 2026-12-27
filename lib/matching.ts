@@ -58,8 +58,8 @@ export async function findEligibleVolunteers(
       continue;
     }
 
-    // RULE 4: Check Day Availability (if specified by volunteer)
-    if (profile.availability && profile.availability.length > 0) {
+    // RULE 4: Check Day Availability (strict at initial radius <= 5km, flexible during expanded dispatch)
+    if (radiusKm <= 5 && profile.availability && profile.availability.length > 0) {
       const dayAvail = profile.availability.find((a: any) => a.day.toLowerCase() === dayOfWeek.toLowerCase());
       // If volunteer explicitly defined availability days and this day is not included
       if (!dayAvail) {
@@ -97,11 +97,11 @@ export async function findEligibleVolunteers(
 }
 
 /**
- * Generates formatted confirmation code, e.g. CARE-4821
+ * Generates a 4-digit numeric safety PIN
  */
 export function generateConfirmationCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
-  return `CARE-${num}`;
+  return num.toString();
 }
 
 /**

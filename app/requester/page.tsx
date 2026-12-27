@@ -23,10 +23,19 @@ import {
   Check,
 } from 'lucide-react';
 import { IAssistanceRequest } from '@/types';
+import PinInput from '@/components/common/PinInput';
+import { authFetch } from '@/lib/authFetch';
 
 export default function RequesterDashboard() {
-  const { user } = useAuth();
+  const { user, loading: authLoading, switchAccount } = useAuth();
   const router = useRouter();
+
+  // Route protection
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.push('/login');
+    }
+  }, [user, authLoading, router]);
 
   const [requests, setRequests] = useState<IAssistanceRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,7 +48,7 @@ export default function RequesterDashboard() {
 
   const fetchRequests = async () => {
     try {
-      const res = await fetch('/api/requests?my=true');
+      const res = await authFetch('/api/requests?my=true');
       const data = await res.json();
       if (data.success) {
         setRequests(data.requests || []);
@@ -69,7 +78,7 @@ export default function RequesterDashboard() {
   const handleExpandRadius = async (requestId: string) => {
     setExpandingId(requestId);
     try {
-      const res = await fetch('/api/matching/expand', {
+      const res = await authFetch('/api/matching/expand', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ requestId }),
@@ -98,10 +107,10 @@ export default function RequesterDashboard() {
     setIsSubmittingCode(true);
 
     try {
-      const res = await fetch(`/api/tasks/${confirmModalRequest._id}/confirm`, {
+      const res = await authFetch(`/api/tasks/${confirmModalRequest._id}/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmationCode: codeInputValue }),
+        body: JSON.stringify({ confirmationCode: codeInputValue.trim().toUpperCase() }),
       });
 
       const data = await res.json();
@@ -126,6 +135,35 @@ export default function RequesterDashboard() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Role Alert Banner if logged in as Volunteer */}
+      {user?.role === 'volunteer' && (
+        <div className="bg-teal-50 border border-teal-200 text-teal-900 p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <Radio className="w-5 h-5 text-teal-600 shrink-0" />
+            <div>
+              <p className="text-xs font-bold">You are currently signed in as Volunteer ({user.name})</p>
+              <p className="text-xs text-teal-700">Requests shown below are only your own personal assistance requests. To view and accept community requests to help others, head to the Volunteer Portal.</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => router.push('/volunteer')}
+              className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold shrink-0 shadow-xs transition"
+            >
+              Go to Volunteer Portal
+            </button>
+            <button
+              onClick={async () => {
+                await switchAccount('kamala@careconnect.org');
+              }}
+              className="px-3 py-1.5 bg-white hover:bg-teal-100 border border-teal-300 text-teal-900 rounded-xl text-xs font-semibold shrink-0 transition"
+            >
+              Switch to Kamala (Requester)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Banner & Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
         <div>
@@ -293,27 +331,40 @@ export default function RequesterDashboard() {
                     </div>
                   )}
 
-                  {/* Confirmation Code Showcase */}
-                  <div className="p-4 bg-teal-50/80 rounded-2xl border border-teal-200 flex items-center justify-between">
+                  {/* Safety Confirmation PIN Display */}
+                  <div className="p-4 bg-teal-50/90 rounded-2xl border border-teal-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <div className="text-[11px] uppercase font-bold text-teal-800 flex items-center gap-1">
-                        <KeyRound className="w-3.5 h-3.5 text-teal-600" />
-                        Task Confirmation Code
+                      <div className="text-[11px] uppercase font-bold text-teal-800 flex items-center gap-1.5">
+                        <KeyRound className="w-4 h-4 text-teal-600" />
+                        Safety Confirmation PIN
                       </div>
-                      <div className="text-xl font-mono font-black text-teal-900 tracking-wider mt-0.5">
-                        {req.confirmationCode || 'CARE-4821'}
+                      <div className="flex items-center gap-2 mt-2">
+                        {((req.confirmationCode ? req.confirmationCode.replace(/\D/g, '') : '4821')
+                          .padStart(4, '0')
+                          .slice(-4))
+                          .split('')
+                          .map((digit, idx) => (
+                            <span
+                              key={idx}
+                              className="w-10 h-11 flex items-center justify-center font-mono font-black text-xl text-teal-950 bg-white rounded-xl border border-teal-300 shadow-sm"
+                            >
+                              {digit}
+                            </span>
+                          ))}
                       </div>
-                      <span className="text-[10px] text-teal-700 block mt-0.5">
-                        Share this code with volunteer upon successful task completion.
+                      <span className="text-[11px] text-teal-700 font-medium block mt-1.5">
+                        Share this 4-digit numeric PIN with your volunteer only when the task is safely completed.
                       </span>
                     </div>
 
                     <button
                       onClick={() => {
                         setConfirmModalRequest(req);
-                        setCodeInputValue(req.confirmationCode || '');
+                        setCodeInputValue('');
+                        setConfirmError('');
+                        setConfirmSuccess('');
                       }}
-                      className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition shadow-sm"
+                      className="px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition shadow-sm self-start sm:self-center"
                     >
                       Verify / Confirm
                     </button>
@@ -405,14 +456,15 @@ export default function RequesterDashboard() {
               </p>
             </div>
 
-            <div className="bg-slate-50 p-4 rounded-2xl text-xs space-y-1 border border-slate-200">
-              <div>
-                <span className="font-semibold text-slate-700">Task:</span> {confirmModalRequest.category}
+            <div className="bg-slate-50 p-4 rounded-2xl text-xs space-y-1.5 border border-slate-200">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Task:</span>
+                <span className="text-slate-800 font-medium">{confirmModalRequest.category}</span>
               </div>
-              <div>
-                <span className="font-semibold text-slate-700">Your Confirmation Code:</span>{' '}
-                <span className="font-mono font-bold text-teal-700">
-                  {confirmModalRequest.confirmationCode}
+              <div className="flex items-center justify-between pt-1 border-t border-slate-200">
+                <span className="font-semibold text-slate-700">Your 4-Digit Safety PIN:</span>
+                <span className="font-mono font-black text-sm text-teal-800 tracking-wider">
+                  {(confirmModalRequest.confirmationCode || '4821').replace(/\D/g, '').padStart(4, '0').slice(-4)}
                 </span>
               </div>
             </div>
@@ -432,20 +484,18 @@ export default function RequesterDashboard() {
 
             <form onSubmit={handleConfirmCompletion} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Enter Code
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-2 text-center">
+                  Enter 4-Digit Numeric PIN
                 </label>
-                <input
-                  type="text"
-                  required
+                <PinInput
                   value={codeInputValue}
-                  onChange={(e) => setCodeInputValue(e.target.value)}
-                  placeholder="e.g. CARE-4821"
-                  className="w-full text-center text-lg font-mono font-bold tracking-widest py-3 px-4 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:ring-2 focus:ring-teal-500 uppercase"
+                  onChange={setCodeInputValue}
+                  disabled={isSubmittingCode}
+                  autoFocus
                 />
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setConfirmModalRequest(null)}
@@ -455,8 +505,8 @@ export default function RequesterDashboard() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingCode}
-                  className="flex-1 py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-1.5"
+                  disabled={isSubmittingCode || codeInputValue.length !== 4}
+                  className="flex-1 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-1.5"
                 >
                   {isSubmittingCode ? 'Verifying...' : 'Confirm Completed'}
                 </button>

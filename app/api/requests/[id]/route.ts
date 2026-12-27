@@ -65,7 +65,29 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       );
     }
 
-    const updated = await db.assistanceRequests.updateById(params.id, body);
+    // Whitelist update fields to prevent mass assignment
+    const allowedUpdates: any = {};
+    if (body.description !== undefined && typeof body.description === 'string') {
+      allowedUpdates.description = body.description.trim();
+    }
+    if (body.preferredDate !== undefined) {
+      allowedUpdates.preferredDate = body.preferredDate;
+    }
+    if (body.preferredTime !== undefined) {
+      allowedUpdates.preferredTime = body.preferredTime;
+    }
+    if (body.address !== undefined) {
+      allowedUpdates.address = body.address.trim();
+    }
+    if (body.location !== undefined && body.location?.coordinates) {
+      allowedUpdates.location = body.location;
+    }
+    // Only coordinators can manually adjust status
+    if (auth.user.role === 'coordinator' && body.status !== undefined) {
+      allowedUpdates.status = body.status;
+    }
+
+    const updated = await db.assistanceRequests.updateById(params.id, allowedUpdates);
 
     return NextResponse.json({
       success: true,

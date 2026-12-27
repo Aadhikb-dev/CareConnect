@@ -19,6 +19,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Assistance request not found' }, { status: 404 });
     }
 
+    const reqUserId = typeof request.requesterId === 'object' ? request.requesterId?._id?.toString() : request.requesterId?.toString();
+    if (auth.user.role !== 'coordinator' && reqUserId !== auth.user.id) {
+      return NextResponse.json({
+        success: false,
+        error: 'Unauthorized: Only the requester or a coordinator can expand the search radius.',
+      }, { status: 403 });
+    }
+
     if (request.status === 'ASSIGNED' || request.status === 'ACTIVE' || request.status === 'COMPLETED') {
       return NextResponse.json({
         success: false,

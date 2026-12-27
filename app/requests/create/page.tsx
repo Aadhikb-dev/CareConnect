@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import LocationSelectorMap from '@/components/map/LocationSelectorMap';
@@ -21,10 +21,20 @@ import {
   FileText,
 } from 'lucide-react';
 import { RequestCategory } from '@/types';
+import { authFetch } from '@/lib/authFetch';
 
 export default function CreateRequestPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+
+  // Route protection
+  useEffect(() => {
+    if (!authLoading) {
+      if (!user) {
+        router.push('/login');
+      }
+    }
+  }, [user, authLoading, router]);
 
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState<RequestCategory>('Medicine Pickup');
@@ -41,6 +51,20 @@ export default function CreateRequestPage() {
     longitude: 77.585,
     address: '4th Block, Jayanagar, Bangalore',
   });
+
+  // Sync user's registered address and coordinates when loaded
+  useEffect(() => {
+    if (user && user.address) {
+      const userCoords = user.location?.coordinates;
+      setLocation((prev) => ({
+        ...prev,
+        address: user.address || prev.address,
+        latitude: userCoords && userCoords[1] ? userCoords[1] : prev.latitude,
+        longitude: userCoords && userCoords[0] ? userCoords[0] : prev.longitude,
+      }));
+    }
+  }, [user]);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -86,7 +110,7 @@ export default function CreateRequestPage() {
 
     try {
       const finalTime = preferredTime === 'Custom Time' ? customTime : preferredTime;
-      const res = await fetch('/api/requests', {
+      const res = await authFetch('/api/requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

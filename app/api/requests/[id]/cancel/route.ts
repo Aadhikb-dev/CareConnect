@@ -34,6 +34,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       status: 'CANCELLED',
     });
 
+    // Also update any existing Assignment record to CANCELLED
+    const assignment = await db.assignments.findOne({ requestId: params.id });
+    if (assignment) {
+      await db.assignments.updateById(assignment._id, {
+        status: 'CANCELLED',
+      });
+    }
+
     // Notify assigned volunteer if any
     const volId = typeof request.assignedVolunteerId === 'object' ? request.assignedVolunteerId?._id?.toString() : request.assignedVolunteerId?.toString();
     if (volId) {

@@ -12,7 +12,10 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const user = await db.users.findById(session.id);
+    let user = await db.users.findById(session.id);
+    if (!user && session.email) {
+      user = await db.users.findOne({ email: session.email });
+    }
     if (!user) {
       return NextResponse.json(
         { success: false, authenticated: false, user: null },

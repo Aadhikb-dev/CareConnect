@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import KycBadge from '@/components/common/KycBadge';
 import StatusBadge from '@/components/common/StatusBadge';
@@ -27,10 +28,19 @@ import {
   ExternalLink,
   ShieldAlert,
 } from 'lucide-react';
+import { authFetch } from '@/lib/authFetch';
 import { IAssistanceRequest, IVolunteerProfile, IKycReview, IAssignment } from '@/types';
 
 export default function CoordinatorDashboard() {
-  const { user } = useAuth();
+  const { user, loading: authLoading, switchAccount } = useAuth();
+  const router = useRouter();
+
+  // Route protection - only redirect if unauthenticated
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.push('/login');
+    }
+  }, [user, authLoading, router]);
 
   const [activeTab, setActiveTab] = useState<
     'dashboard' | 'requests' | 'volunteers' | 'kyc' | 'assignments' | 'completed' | 'reports' | 'settings'
@@ -67,28 +77,28 @@ export default function CoordinatorDashboard() {
   const fetchCoordinatorData = async () => {
     try {
       // 1. Fetch dashboard overview stats
-      const dashRes = await fetch('/api/coordinator/dashboard');
+      const dashRes = await authFetch('/api/coordinator/dashboard');
       const dashData = await dashRes.json();
       if (dashData.success) {
         setStats(dashData.stats || {});
       }
 
       // 2. Fetch requests
-      const reqRes = await fetch('/api/coordinator/requests');
+      const reqRes = await authFetch('/api/coordinator/requests');
       const reqData = await reqRes.json();
       if (reqData.success) {
         setRequests(reqData.requests || []);
       }
 
       // 3. Fetch volunteers
-      const volRes = await fetch('/api/coordinator/volunteers');
+      const volRes = await authFetch('/api/coordinator/volunteers');
       const volData = await volRes.json();
       if (volData.success) {
         setVolunteers(volData.volunteers || []);
       }
 
       // 4. Fetch history / assignments
-      const histRes = await fetch('/api/coordinator/history');
+      const histRes = await authFetch('/api/coordinator/history');
       const histData = await histRes.json();
       if (histData.success) {
         setAssignments(histData.allAssignments || []);
@@ -111,7 +121,7 @@ export default function CoordinatorDashboard() {
   const handleApproveKyc = async (profileId: string) => {
     setReviewActionLoading(true);
     try {
-      const res = await fetch(`/api/kyc/${profileId}/approve`, {
+      const res = await authFetch(`/api/kyc/${profileId}/approve`, {
         method: 'POST',
       });
       const data = await res.json();
@@ -138,7 +148,7 @@ export default function CoordinatorDashboard() {
 
     setReviewActionLoading(true);
     try {
-      const res = await fetch(`/api/kyc/${profileId}/reject`, {
+      const res = await authFetch(`/api/kyc/${profileId}/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: rejectionReason }),
@@ -165,7 +175,7 @@ export default function CoordinatorDashboard() {
     if (!reason) return;
 
     try {
-      const res = await fetch(`/api/kyc/${profileId}/suspend`, {
+      const res = await authFetch(`/api/kyc/${profileId}/suspend`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason }),
@@ -183,7 +193,7 @@ export default function CoordinatorDashboard() {
   // EXPAND SEARCH RADIUS
   const handleExpandRadius = async (requestId: string) => {
     try {
-      const res = await fetch('/api/matching/expand', {
+      const res = await authFetch('/api/matching/expand', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ requestId }),
@@ -226,6 +236,37 @@ export default function CoordinatorDashboard() {
     }
     return true;
   });
+
+  if (!authLoading && user && user.role !== 'coordinator') {
+    return (
+      <div className="max-w-xl mx-auto my-16 p-8 bg-white rounded-3xl border border-slate-200 shadow-sm text-center space-y-4">
+        <div className="w-12 h-12 bg-amber-100 text-amber-700 rounded-2xl flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-6 h-6" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-900">Coordinator Access Required</h2>
+        <p className="text-sm text-slate-600">
+          You are currently signed in as <span className="font-semibold text-slate-800">{user.name}</span> ({user.role}).
+          The Coordinator Command Center is restricted to administrative staff and coordinators.
+        </p>
+        <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <button
+            onClick={() => router.push(user.role === 'volunteer' ? '/volunteer' : '/requester')}
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 transition"
+          >
+            Back to My Portal
+          </button>
+          <button
+            onClick={async () => {
+              await switchAccount('admin@careconnect.org');
+            }}
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm transition"
+          >
+            Switch to Sarah Jenkins (Coordinator)
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">

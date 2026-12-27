@@ -363,7 +363,7 @@ async function seed() {
     notifiedVolunteers: [volUser1._id],
     declinedVolunteers: [],
     assignedVolunteerId: volUser1._id,
-    confirmationCode: 'CARE-4821',
+    confirmationCode: '4821',
   });
 
   await db.assignments.create({
@@ -375,7 +375,7 @@ async function seed() {
     acceptedAt: new Date(Date.now() - 3500000).toISOString(),
   });
 
-  // Request 2: Kamala Devi - Hospital/Medical Assistance (Assigned to Priya Nair, COMPLETION_PENDING with confirmation code CARE-7193)
+  // Request 2: Kamala Devi - Hospital/Medical Assistance (Assigned to Priya Nair, COMPLETION_PENDING with confirmation code 7193)
   const reqHospital = await db.assistanceRequests.create({
     requesterId: req1._id,
     category: 'Hospital/Medical Assistance',
@@ -389,7 +389,7 @@ async function seed() {
     notifiedVolunteers: [volUser2._id],
     declinedVolunteers: [],
     assignedVolunteerId: volUser2._id,
-    confirmationCode: 'CARE-7193',
+    confirmationCode: '7193',
   });
 
   await db.assignments.create({
@@ -401,7 +401,7 @@ async function seed() {
     acceptedAt: new Date(Date.now() - 7100000).toISOString(),
   });
 
-  // Request 3: Kamala Devi - Grocery Pickup (Completed earlier, verified with code CARE-3312)
+  // Request 3: Kamala Devi - Grocery Pickup (Completed earlier, verified with code 3312)
   const reqGroceryCompleted = await db.assistanceRequests.create({
     requesterId: req1._id,
     category: 'Grocery Pickup',
@@ -414,7 +414,7 @@ async function seed() {
     currentSearchRadius: 2,
     notifiedVolunteers: [volUser2._id],
     assignedVolunteerId: volUser2._id,
-    confirmationCode: 'CARE-3312',
+    confirmationCode: '3312',
   });
 
   await db.assignments.create({
@@ -441,7 +441,7 @@ async function seed() {
     notifiedVolunteers: [volUser3._id],
     declinedVolunteers: [],
     assignedVolunteerId: null,
-    confirmationCode: 'CARE-9054',
+    confirmationCode: '9054',
   });
 
   // Request 5: Robert Pinto - Transport Assistance (Pending in matching)
@@ -458,7 +458,7 @@ async function seed() {
     notifiedVolunteers: [volUser1._id],
     declinedVolunteers: [],
     assignedVolunteerId: null,
-    confirmationCode: 'CARE-2281',
+    confirmationCode: '2281',
   });
 
   // ==========================================

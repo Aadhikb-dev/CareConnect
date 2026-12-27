@@ -20,6 +20,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { IAssistanceRequest } from '@/types';
+import { authFetch } from '@/lib/authFetch';
 
 export default function RequestDetailsPage() {
   const params = useParams();
@@ -36,7 +37,7 @@ export default function RequestDetailsPage() {
 
   const fetchRequest = async () => {
     try {
-      const res = await fetch(`/api/requests/${params.id}`);
+      const res = await authFetch(`/api/requests/${params.id}`);
       const data = await res.json();
       if (data.success) {
         setRequest(data.request);
@@ -58,7 +59,7 @@ export default function RequestDetailsPage() {
     if (!request) return;
     setExpandLoading(true);
     try {
-      const res = await fetch('/api/matching/expand', {
+      const res = await authFetch('/api/matching/expand', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ requestId: request._id }),
@@ -85,10 +86,10 @@ export default function RequestDetailsPage() {
     setConfirmStatus('');
 
     try {
-      const res = await fetch(`/api/tasks/${request._id}/confirm`, {
+      const res = await authFetch(`/api/tasks/${request._id}/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmationCode: confirmationCodeInput }),
+        body: JSON.stringify({ confirmationCode: confirmationCodeInput.trim() }),
       });
       const data = await res.json();
       setConfirmLoading(false);
@@ -227,36 +228,49 @@ export default function RequestDetailsPage() {
           </div>
         )}
 
-        {/* Confirmation Code Card */}
-        <div className="p-5 bg-teal-50/70 rounded-2xl border border-teal-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {/* Confirmation PIN Card */}
+        <div className="p-5 bg-teal-50/80 rounded-2xl border border-teal-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="text-xs uppercase font-bold text-teal-800 flex items-center gap-1.5">
               <KeyRound className="w-4 h-4 text-teal-600" />
-              Task Completion Confirmation Code
+              Safety Confirmation PIN
             </div>
-            <div className="text-2xl font-mono font-black text-teal-950 mt-1 tracking-wider">
-              {request.confirmationCode}
+            <div className="flex items-center gap-2 mt-2">
+              {((request.confirmationCode ? request.confirmationCode.replace(/\D/g, '') : '4821')
+                .padStart(4, '0')
+                .slice(-4))
+                .split('')
+                .map((digit, idx) => (
+                  <span
+                    key={idx}
+                    className="w-10 h-11 flex items-center justify-center font-mono font-black text-xl text-teal-950 bg-white rounded-xl border border-teal-300 shadow-sm"
+                  >
+                    {digit}
+                  </span>
+                ))}
             </div>
-            <p className="text-[11px] text-teal-700 mt-0.5">
-              The requester presents this verification code to confirm delivery / completion.
+            <p className="text-[11px] text-teal-700 font-medium mt-2">
+              The requester shares this 4-digit numeric PIN upon task completion to verify and close this request.
             </p>
           </div>
 
           {request.status !== 'COMPLETED' && (
-            <form onSubmit={handleConfirmTask} className="flex gap-2">
+            <form onSubmit={handleConfirmTask} className="flex items-center gap-2">
               <input
                 type="text"
+                inputMode="numeric"
+                maxLength={4}
                 value={confirmationCodeInput}
-                onChange={(e) => setConfirmationCodeInput(e.target.value)}
-                placeholder="Enter Code (CARE-XXXX)"
-                className="px-3 py-2 text-xs font-mono font-bold bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 uppercase"
+                onChange={(e) => setConfirmationCodeInput(e.target.value.replace(/\D/g, ''))}
+                placeholder="4-digit PIN"
+                className="w-28 text-center px-3 py-2 text-sm font-mono font-bold bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 tracking-widest"
               />
               <button
                 type="submit"
-                disabled={confirmLoading}
-                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-sm transition whitespace-nowrap"
+                disabled={confirmLoading || confirmationCodeInput.length !== 4}
+                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition whitespace-nowrap"
               >
-                {confirmLoading ? 'Verifying...' : 'Confirm'}
+                {confirmLoading ? 'Verifying...' : 'Verify PIN'}
               </button>
             </form>
           )}

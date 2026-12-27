@@ -21,19 +21,42 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ success: false, error: 'Assistance request not found' }, { status: 404 });
     }
 
+    const requesterId = typeof request.requesterId === 'object'
+      ? request.requesterId?._id?.toString()
+      : request.requesterId?.toString();
+
+    const assignedVolId = typeof request.assignedVolunteerId === 'object'
+      ? request.assignedVolunteerId?._id?.toString()
+      : request.assignedVolunteerId?.toString();
+
+    // Authorization: Requester who created request, assigned volunteer (entering requester safety PIN), or coordinator
+    const isOwner = requesterId === auth.user.id;
+    const isAssignedVolunteer = assignedVolId === auth.user.id;
+    const isCoordinator = auth.user.role === 'coordinator';
+
+    if (!isOwner && !isAssignedVolunteer && !isCoordinator) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized: Only the requester, assigned volunteer, or coordinator can verify task completion.' },
+        { status: 403 }
+      );
+    }
+
     if (request.status === 'COMPLETED') {
       return NextResponse.json({ success: false, error: 'Task is already marked as COMPLETED.' }, { status: 400 });
     }
 
-    // Verify confirmation code (case-insensitive, trimmed)
-    const expectedCode = (request.confirmationCode || '').trim().toUpperCase();
-    const providedCode = confirmationCode.trim().toUpperCase();
+    // Verify 4-digit numeric PIN
+    const cleanExpected = (request.confirmationCode || '').replace(/\D/g, '');
+    const cleanProvided = String(confirmationCode).replace(/\D/g, '');
 
-    if (expectedCode !== providedCode) {
+    const isMatch = (cleanExpected.length > 0 && cleanExpected === cleanProvided) ||
+      (request.confirmationCode?.trim().toUpperCase() === String(confirmationCode).trim().toUpperCase());
+
+    if (!isMatch) {
       return NextResponse.json(
         {
           success: false,
-          error: 'Incorrect confirmation code. Please verify the code provided by the requester.',
+          error: 'Incorrect 4-digit safety PIN. Please check the numeric PIN provided by the requester.',
         },
         { status: 400 }
       );
@@ -43,14 +66,6 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const updatedRequest = await db.assistanceRequests.updateById(params.id, {
       status: 'COMPLETED',
     });
-
-    const assignedVolId = typeof request.assignedVolunteerId === 'object'
-      ? request.assignedVolunteerId?._id?.toString()
-      : request.assignedVolunteerId?.toString();
-
-    const requesterId = typeof request.requesterId === 'object'
-      ? request.requesterId?._id?.toString()
-      : request.requesterId?.toString();
 
     // Update Assignment
     const assignment = await db.assignments.findOne({ requestId: params.id });

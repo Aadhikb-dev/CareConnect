@@ -9,6 +9,8 @@ export async function POST() {
   try {
     const seedScript = path.join(process.cwd(), 'scripts', 'seed.ts');
     await execPromise(`npx tsx "${seedScript}"`, { cwd: process.cwd() });
+    const { reloadStore } = await import('@/lib/db');
+    reloadStore();
     return NextResponse.json({
       success: true,
       message: 'Database successfully seeded with demo coordinators, requesters, volunteers, requests, and KYC files!',
